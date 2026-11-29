@@ -9,6 +9,7 @@ import { getPage, ancestors, displayTitle, updatePage, restorePage, isTrashed, c
 import { listBlocks } from '../data/page.js';
 import { isDatabase, listProps, listViews, queryRows, formatValue, cellValue } from '../data/database.js';
 import { blocksToMarkdown, blocksToHtml, markdownToBlocks } from '../data/markdown.js';
+import { embeddedImage } from '../data/embedded-image.js';
 import { insertBlocks } from '../data/page.js';
 import { Sidebar } from './sidebar.js';
 import { PageView } from './pageview.js';
@@ -587,7 +588,7 @@ export class App {
             await space.checkpointPage(pageId);
             this.toast('Page version saved');
           } catch (error) {
-            this.toast(error.message || 'The page version could not be saved.', { error: true });
+            this.toast(error.message || 'The page version could not be saved.', { kind: 'error' });
           }
         } });
       }
@@ -628,6 +629,13 @@ export class App {
       blob = new Blob([`# ${title}\n\n${blocksToMarkdown(blocks, opts)}`], { type: 'text/markdown' });
       name += '.md';
     } else {
+      if (this.env === 'webos') {
+        const assets = new Set(blocks.filter((block) => block.type === 'image' && block.asset).map((block) => block.asset));
+        const embedded = new Map();
+        for (const asset of assets) embedded.set(asset, await embeddedImage(await space.assetBlob(asset)));
+        opts.assetSrc = (hash) => embedded.get(hash) || '';
+        opts.allowRemoteImages = false;
+      }
       const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
       const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title><style>body{font:16px/1.6 system-ui,sans-serif;max-width:720px;margin:48px auto;padding:0 16px;color:#1d1d20}pre{background:#f4f4f5;padding:12px;border-radius:6px;overflow:auto}blockquote{border-left:3px solid #ccc;margin:0;padding-left:12px}aside{background:#f4f4f5;padding:12px;border-radius:6px}table{border-collapse:collapse}td,th{border:1px solid #ddd;padding:6px 10px}img{max-width:100%}</style></head><body><h1>${esc(title)}</h1>${blocksToHtml(blocks, opts)}</body></html>`;
       blob = new Blob([html], { type: 'text/html' });

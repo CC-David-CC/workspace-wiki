@@ -227,6 +227,13 @@ export class Workspace extends Emitter {
 
   /* ---------- search ---------- */
 
+  /** Seed validated page text from the local file reader. */
+  seedPersonalSearch(textByPage) {
+    for (const page of allPages(this.personal.tree)) {
+      this.index.set(`personal|${page.id}`, { text: textByPage.get(page.id) || '' });
+    }
+  }
+
   noteText(space, pageId, doc) {
     const key = `${space.id}|${pageId}`;
     const text = pageText(doc, { limit: 20000 }).slice(0, 20000);

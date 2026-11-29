@@ -227,7 +227,7 @@ export function htmlToBlocks(html) {
 }
 
 /** Blocks to simple HTML (copying, and export as a web page). */
-export function blocksToHtml(blocks, { pageTitle = () => 'Untitled', assetSrc = () => '' } = {}) {
+export function blocksToHtml(blocks, { pageTitle = () => 'Untitled', assetSrc = () => '', allowRemoteImages = true } = {}) {
   let html = '';
   const open = [];
   const closeLists = (depth = 0, type = null) => {
@@ -266,8 +266,10 @@ export function blocksToHtml(blocks, { pageTitle = () => 'Untitled', assetSrc = 
         html += '<hr>';
         break;
       case 'image': {
-        const src = (b.url && /^https?:/i.test(safeUrl(b.url) || '') ? safeUrl(b.url) : '') || assetSrc(b.asset) || '';
-        html += `<figure><img src="${escapeHtml(src)}" alt="${escapeHtml(b.caption || '')}">${b.caption ? `<figcaption>${escapeHtml(b.caption)}</figcaption>` : ''}</figure>`;
+        const remote = allowRemoteImages && b.url && /^https?:/i.test(safeUrl(b.url) || '') ? safeUrl(b.url) : '';
+        const src = assetSrc(b.asset) || remote;
+        const image = src ? `<img src="${escapeHtml(src)}" alt="${escapeHtml(b.caption || '')}">` : '<p>Image unavailable in this export</p>';
+        html += `<figure>${image}${b.caption ? `<figcaption>${escapeHtml(b.caption)}</figcaption>` : ''}</figure>`;
         break;
       }
       case 'bookmark':

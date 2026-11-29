@@ -90,7 +90,7 @@ export async function openHistory(app, space, pageId) {
       app.toast('Version restored');
       announce('Version restored');
     } catch (error) {
-      app.toast(error.message || 'The version could not be restored.', { error: true });
+      app.toast(error.message || 'The version could not be restored.', { kind: 'error' });
       if (!closed) { restore.disabled = false; list.inert = false; }
     }
   });

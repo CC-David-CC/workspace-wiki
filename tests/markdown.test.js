@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { blocksToMarkdown, markdownToBlocks, htmlToBlocks, blocksToHtml } from '../src/data/markdown.js';
 import { deltaText } from '../src/data/richtext.js';
+import { embeddedImage } from '../src/data/embedded-image.js';
 
 const strip = (blocks) => blocks.map((b) => ({ type: b.type, text: b.text ?? deltaText(b.delta || []), indent: b.indent || 0, ...(b.checked !== undefined ? { checked: b.checked } : {}) }));
 
@@ -101,4 +102,18 @@ describe('pasted HTML', () => {
     ]);
     expect(html).toBe('<ul><li>a</li><ul><li>b</li></ul></ul><p>&lt;x&gt;</p>');
   });
+});
+
+
+it('embeds stored raster bytes in portable HTML and omits remote images', async () => {
+  const png = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  const data = await embeddedImage(new Blob([png]));
+  expect(data).toBe('data:image/png;base64,iVBORw0KGgo=');
+  expect(await embeddedImage(new Blob(['<svg></svg>'], { type: 'image/svg+xml' }))).toBe('');
+  const result = blocksToHtml([
+    { type: 'image', asset: 'local', caption: 'Inspection' },
+    { type: 'image', url: 'https://example.invalid/remote.png' },
+  ], { assetSrc: (hash) => hash === 'local' ? data : '', allowRemoteImages: false });
+  expect(result).toContain(`src="${data}"`);
+  expect(result).not.toContain('https://');
 });
