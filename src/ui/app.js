@@ -51,6 +51,8 @@ export class App {
 
   async start() {
     if (this.puter?.auth?.getProfilePicture) setPictureSource((name) => (name === this.user?.username ? this.puter.auth.getProfilePicture() : this.puter.auth.getProfilePicture(name)));
+    this.lifecycle = new AbortController();
+    const options = {signal:this.lifecycle.signal};
     this.build();
     installTooltips(document);
     this.ws.on('spaces', () => {
@@ -78,22 +80,22 @@ export class App {
       this.toast(err.message || 'You no longer have access to a shared space.', { kind: 'error' });
       if (this.route?.space === space.id) this.go('home');
     });
-    window.addEventListener('hashchange', () => this.fromHash());
-    window.addEventListener('keydown', (e) => this.onKey(e));
+    window.addEventListener('hashchange', () => this.fromHash(), options);
+    window.addEventListener('keydown', (e) => this.onKey(e), options);
     window.addEventListener('beforeunload', (e) => {
       if (this.ws.hasUnsaved()) {
         this.ws.flushAll();
         e.preventDefault();
         e.returnValue = '';
       }
-    });
+    }, options);
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') this.ws.flushAll();
       else this.ws.personal.refresh();
-    });
-    window.addEventListener('focus', () => this.ws.personal.refresh());
+    }, options);
+    window.addEventListener('focus', () => this.ws.personal.refresh(), options);
     this.refreshTimer = setInterval(() => document.visibilityState === 'visible' && this.ws.personal.refresh(), 30000);
-    this.mobile.addEventListener('change', () => this.applySidebar());
+    this.mobile.addEventListener('change', () => this.applySidebar(), options);
     this.sidebar.render();
     await this.fromHash();
     this.root.removeAttribute('aria-busy');
@@ -102,8 +104,15 @@ export class App {
       if (this.route?.missing) this.fromHash();
     });
     // Index pages that were never opened so search covers them.
-    this.indexAbort = new AbortController();
+    this.indexAbort = this.lifecycle;
     setTimeout(() => this.ws.indexInBackground(this.indexAbort.signal), 4000);
+  }
+
+  destroy() {
+    this.lifecycle.abort();
+    clearInterval(this.refreshTimer);
+    this.view?.destroy();
+    this.ws.close();
   }
 
   build() {
@@ -367,6 +376,7 @@ export class App {
     this.starBtn.setAttribute('aria-pressed', String(fav));
     this.starBtn.setAttribute('aria-label', fav ? 'Remove from favorites' : 'Add to favorites');
     this.starBtn.classList.toggle('on', fav);
+    this.shareBtn.hidden = this.env === 'webos';
     this.shareBtn.classList.toggle('shared', space.kind === 'shared');
     this.shareBtn.querySelector('span').textContent = space.kind === 'shared' ? 'Shared' : 'Share';
     this.renderPresence();
@@ -416,6 +426,7 @@ export class App {
   }
 
   showStatus(status) {
+    if (this.env === 'webos') { this.status.hidden = true; return; }
     const s = STATUS[status] || STATUS.saved;
     this.status.replaceChildren(icon(s.icon, 16), h('span.status-text', status === 'saved' ? '' : s.label));
     this.status.dataset.status = status;
@@ -530,6 +541,7 @@ export class App {
   }
 
   share(anchor) {
+    if (!this.ws.collab) return;
     const space = this.space();
     if (!space || !this.route?.page) return;
     openShare(this, anchor, space, this.route.page);
@@ -724,6 +736,7 @@ export class App {
 
   /** Opens a shared space from an invitation or a link. */
   async join(link) {
+    if (!this.ws.collab) return;
     const progress = this.toast('Opening shared space...', { duration: 20000 });
     try {
       const space = await this.ws.joinLink(link);

@@ -1,0 +1,8 @@
+{
+  "id": "workspace-wiki",
+  "name": "Workspace Wiki",
+  "entry": "index.mjs",
+  "extension": ".workspacewiki",
+  "schema": "workspace-wiki/1",
+  "scopedStorage": true
+}

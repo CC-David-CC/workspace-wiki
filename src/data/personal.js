@@ -120,6 +120,7 @@ export class PersonalSpace extends Space {
     this.cacheSoon(entry, origin !== REMOTE || entry.dirty);
     if (origin === REMOTE) return;
     entry.dirty = true;
+    this.emit('edit',entry.id);
     this.schedule(entry);
   }
 
