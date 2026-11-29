@@ -1,7 +1,7 @@
 /**
  * Everything the signed-in person can open: their private pages, the shared
  * spaces they own or joined, and small per-person lists (favorites, recent
- * pages, joined spaces) kept in puter.kv. Page content never goes in kv.
+ * pages and favorites) kept in the selected workspace store.
  */
 import { Y, makeDoc, local } from './ydoc.js';
 import { Emitter } from '../lib/emitter.js';
