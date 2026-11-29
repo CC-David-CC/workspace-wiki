@@ -96,7 +96,7 @@ export function openSettings(app) {
     h(
       'section.settings-section',
       h('h3', 'Your data'),
-      h('p.settings-hint', `${pages} page${pages === 1 ? '' : 's'} across ${app.ws.allSpaces().length} space${app.ws.allSpaces().length === 1 ? '' : 's'}. Private pages are files in the Wiki folder of your Puter cloud. Shared spaces are stored on the account of the person who shared them.`),
+      h('p.settings-hint', app.env === 'webos' ? `${pages} pages in this workspace project. Save to keep edits in My files.` : `${pages} page${pages === 1 ? '' : 's'} across ${app.ws.allSpaces().length} space${app.ws.allSpaces().length === 1 ? '' : 's'}. Private pages are files in the Wiki folder of your Puter cloud. Shared spaces are stored on the account of the person who shared them.`),
       h('button.btn.small', { type: 'button', onclick: () => {
           dlg.close();
           app.importMarkdown();
