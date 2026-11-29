@@ -21,6 +21,7 @@ import { openSearch } from './search.js';
 import { openTrash, openSettings, openTemplates, openMoveTo, openShortcuts } from './dialogs.js';
 import { HomeView } from './home.js';
 import { openHistory } from './history.js';
+import { openPageLinks } from './page-links.js';
 import { closeAllPopovers, hasOpenPopover } from './popover.js';
 import { installTooltips } from './tooltip.js';
 import { CommentsPanel } from './comments.js';
@@ -577,6 +578,19 @@ export class App {
         },
       );
       if (page.kind !== 'database') items.push({ label: 'Page history', icon: 'history', run: () => openHistory(this, space, pageId) });
+      if (this.env === 'webos' && space.pageReferences) {
+        items.push({ label: 'Linked pages', icon: 'link', run: () => openPageLinks(this, space, pageId) });
+      }
+      if (edit && page.kind !== 'database' && space.checkpointPage) {
+        items.push({ label: 'Save page version', icon: 'bookmark', run: async () => {
+          try {
+            await space.checkpointPage(pageId);
+            this.toast('Page version saved');
+          } catch (error) {
+            this.toast(error.message || 'The page version could not be saved.', { error: true });
+          }
+        } });
+      }
       if (edit && page.kind !== 'database') items.push({ label: 'Import Markdown here', icon: 'fileUp', run: () => this.importMarkdown(space, pageId) });
     }
     if (edit) items.push({ type: 'sep' }, { label: space.kind === 'shared' && !page.parent && childrenOf(space.tree).length <= 1 ? 'Delete shared space' : 'Move to trash', icon: 'trash', danger: true, hint: fromSidebar ? 'Del' : null, run: () => this.trashPage(space, pageId) });

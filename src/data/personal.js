@@ -15,6 +15,7 @@
 import { Y, REMOTE, makeDoc } from './ydoc.js';
 import { Space, DOC_ID } from './space.js';
 import { memoryCache } from './cache.js';
+import { listBlocks } from './page.js';
 import { sha256Hex } from '../lib/hash.js';
 
 const SAVE_DELAY = 900;
@@ -197,19 +198,40 @@ export class PersonalSpace extends Space {
    */
   async keepVersion(entry) {
     if (entry.id === 'tree' || entry.id.endsWith('.c')) return;
-    if (entry.versionAt === undefined) {
+    await this.writeVersion(entry, false);
+  }
+
+  async checkpointPage(id) {
+    if (this.closed || !/^[a-z0-9]{1,40}$/.test(id) || id === 'tree') throw new Error('This page cannot be checkpointed.');
+    const entry = await this.load(id);
+    await this.writeVersion(entry, true);
+    this.emit('edit', id);
+  }
+
+  async writeVersion(entry, explicit) {
+    // Capture the requested state before waiting on another checkpoint.
+    const current = explicit ? Y.encodeStateAsUpdate(entry.doc) : null;
+    const pending = entry.versionWrite || Promise.resolve();
+    const write = pending.catch(() => {}).then(async () => {
+      if (entry.versionAt === undefined) {
+        const versions = await this.listVersions(entry.id);
+        entry.versionAt = versions[0]?.at || 0;
+      }
+      if (!explicit && Date.now() - entry.versionAt < VERSION_EVERY) return;
+      const state = current || (entry.loadedState?.length > 2 ? entry.loadedState : Y.encodeStateAsUpdate(entry.doc));
+      const at = Math.max(Date.now(), entry.versionAt + 1);
+      await this.backend.write(`history/${entry.id}/${at}.ywk`, state);
+      entry.loadedState = null;
+      entry.versionAt = at;
       const versions = await this.listVersions(entry.id).catch(() => []);
-      entry.versionAt = versions[0]?.at || 0;
+      for (const old of versions.slice(VERSIONS_KEPT)) await this.backend.remove(`history/${entry.id}/${old.name}`).catch(() => {});
+    });
+    entry.versionWrite = write;
+    try {
+      await write;
+    } finally {
+      if (entry.versionWrite === write) entry.versionWrite = null;
     }
-    if (Date.now() - entry.versionAt < VERSION_EVERY) return;
-    // The first version of a session is how the page looked when opened.
-    const state = entry.loadedState?.length > 2 ? entry.loadedState : Y.encodeStateAsUpdate(entry.doc);
-    entry.loadedState = null;
-    const at = Date.now();
-    await this.backend.write(`history/${entry.id}/${at}.ywk`, state);
-    entry.versionAt = at;
-    const versions = await this.listVersions(entry.id).catch(() => []);
-    for (const old of versions.slice(VERSIONS_KEPT)) await this.backend.remove(`history/${entry.id}/${old.name}`).catch(() => {});
   }
 
   async listVersions(id) {
@@ -254,6 +276,24 @@ export class PersonalSpace extends Space {
     if (entry && !entry.saving) this.mergeRemote(entry).catch(() => {});
   }
 
+  /** Reads links from current page content without keeping temporary docs open. */
+  async pageReferences(id) {
+    const live = this.entries.get(id)?.doc;
+    const file = live ? null : await this.backend.read(docPath(id));
+    if (!live && !file) return new Set();
+    const doc = live || makeDoc(file.bytes);
+    try {
+      const targets = new Set();
+      for (const block of listBlocks(doc)) {
+        if (block.type === 'page' && block.page) targets.add(block.page);
+        for (const part of block.delta) if (part.attributes?.page) targets.add(part.attributes.page);
+      }
+      return targets;
+    } finally {
+      if (!live) doc.destroy();
+    }
+  }
+
   /** Saves everything now (before closing or signing out). */
   async flushAll() {
     const pending = [];
@@ -291,6 +331,7 @@ export class PersonalSpace extends Space {
   /** Saves everything, and fails if something could not be saved. */
   async ensureSaved() {
     await this.flushAll();
+    await Promise.all([...this.entries.values()].map((entry) => entry.versionWrite));
     if (this.hasUnsaved()) throw new Error('Some changes could not be saved yet. Check your connection and try again.');
   }
 

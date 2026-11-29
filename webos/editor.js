@@ -36,6 +36,7 @@ async function load(bytes) {
         if (file.path === 'tree.ywk') {
           const pages = new Map(allPages(doc).map(p=>[p.id,p.parent]));
           for (const key of pages.keys()) {
+            if (!/^[a-z0-9]{1,40}$/.test(key) || key === 'tree') invalid();
             const seen = new Set();
             for(let k=key;k;k=pages.get(k)) {
               if (!pages.has(k) || seen.has(k)) invalid();

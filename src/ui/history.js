@@ -43,6 +43,7 @@ export async function openHistory(app, space, pageId) {
     onClose: () => {
       closed = true;
       editor?.destroy();
+      current?.destroy();
     },
   });
   let request = 0;
@@ -57,6 +58,7 @@ export async function openHistory(app, space, pageId) {
       // Only the version picked last is shown (a slower earlier load is ignored).
       if (mine !== request || closed) return;
       editor?.destroy();
+      current?.destroy();
       current = makeDoc(state);
       const host = h('div.editor-host');
       preview.replaceChildren(host);
@@ -70,12 +72,27 @@ export async function openHistory(app, space, pageId) {
   };
   restore.addEventListener('click', async () => {
     if (!current) return;
-    const ok = await confirmDialog({ title: 'Restore this version?', message: 'The page goes back to how it looked then. You can undo this, and the current version stays in the history.', confirm: 'Restore' });
-    if (!ok) return;
-    restoreBlocks(await space.doc(pageId), current);
-    dlg.close();
-    app.toast('Version restored');
-    announce('Version restored');
+    const checkpoint = typeof space.checkpointPage === 'function';
+    const message = checkpoint
+      ? 'The page content goes back to this version. The current content is saved in history first.'
+      : 'The page content goes back to this version. You can undo the change.';
+    const ok = await confirmDialog({ title: 'Restore this version?', message, confirm: 'Restore' });
+    if (!ok || closed) return;
+    restore.disabled = true;
+    list.inert = true;
+    try {
+      const version = current;
+      const doc = await space.doc(pageId);
+      if (checkpoint) await space.checkpointPage(pageId);
+      if (closed) return;
+      restoreBlocks(doc, version);
+      dlg.close();
+      app.toast('Version restored');
+      announce('Version restored');
+    } catch (error) {
+      app.toast(error.message || 'The version could not be restored.', { error: true });
+      if (!closed) { restore.disabled = false; list.inert = false; }
+    }
   });
   list.addEventListener('keydown', (e) => {
     const items = [...list.querySelectorAll('[role="option"]')];
