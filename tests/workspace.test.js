@@ -6,7 +6,7 @@ import { childrenOf, getPage, allPages, isTrashed, addPage } from '../src/data/t
 import { listBlocks, insertBlocks } from '../src/data/page.js';
 import { listRows, listViews, listProps } from '../src/data/database.js';
 import { deltaText } from '../src/data/richtext.js';
-import { fakePuter, alice, bob } from './helpers/puter.js';
+const alice = { username: 'fixture', uuid: 'wiki-fixture' };
 
 const titles = (doc, parent = null) => childrenOf(doc, parent).map((p) => p.title);
 
@@ -14,17 +14,6 @@ async function workspace(opts = {}) {
   const ws = new Workspace({ backend: memoryBackend(), kv: memoryKv(), cache: memoryCache(), user: alice, ...opts });
   await ws.start();
   return ws;
-}
-
-/** Sharing wired to an in-memory collaboration worker. */
-function collabFor(env, user) {
-  const request = env.requester(user);
-  return {
-    request: (_server, op, data) => request(op, data),
-    deploy: async () => 'https://wiki-test.puter.work',
-    refresh: async () => {},
-    events: null,
-  };
 }
 
 describe('workspace', () => {
@@ -109,69 +98,5 @@ describe('workspace', () => {
     const blocks = listBlocks(await ws.personal.doc(copy));
     expect(blocks[0].page).toBe(childCopy.id);
     expect(blocks[1].delta[0].attributes.page).toBe(childCopy.id);
-  });
-});
-
-describe('sharing through the workspace', () => {
-  let env;
-  beforeEach(() => {
-    env = fakePuter();
-    env.forget();
-  });
-
-  it('moves a private page and its subpages into a shared space', async () => {
-    const ws = await workspace({ collab: collabFor(env, alice) });
-    const page = await ws.createPage(ws.personal, { title: 'Team handbook' });
-    const sub = await ws.createPage(ws.personal, { title: 'Onboarding', parent: page });
-    insertBlocks(await ws.personal.doc(sub), [{ text: 'Day one checklist' }]);
-    await ws.toggleFavorite(ws.personal, page);
-    const shared = await ws.sharePage(page);
-    expect(shared.kind).toBe('shared');
-    expect(shared.role).toBe('owner');
-    expect(getPage(ws.personal.tree, page)).toBe(null);
-    expect(titles(shared.tree)).toEqual(['Team handbook']);
-    expect(titles(shared.tree, page)).toEqual(['Onboarding']);
-    expect(deltaText(listBlocks(await shared.doc(sub))[0].delta)).toBe('Day one checklist');
-    // The favorite follows the page.
-    expect(ws.isFavorite(shared, page)).toBe(true);
-    expect(ws.rooms).toHaveLength(1);
-    shared.close();
-  });
-
-  it('lets an invited person join from a link and see the pages', async () => {
-    const owner = await workspace({ collab: collabFor(env, alice) });
-    const page = await owner.createPage(owner.personal, { title: 'Roadmap' });
-    const shared = await owner.sharePage(page);
-    const { token } = await shared.request('invite', { role: 'commenter' });
-    const guest = await workspace({ user: bob, collab: collabFor(env, bob) });
-    const joined = await guest.joinLink({ server: shared.server, room: shared.room, token });
-    expect(joined.role).toBe('commenter');
-    expect(titles(joined.tree)).toEqual(['Roadmap']);
-    expect(guest.rooms.map((r) => r.room)).toEqual([shared.room]);
-    // Leaving removes the space and the membership.
-    await guest.leaveRoom(shared.room);
-    expect(guest.sharedSpaces()).toEqual([]);
-    await expect(env.service().call(bob, { op: 'sync', room: shared.room, docs: {} })).rejects.toMatchObject({ status: 403 });
-    shared.close();
-  });
-
-  it('moves a page from a shared space back to private pages', async () => {
-    const ws = await workspace({ collab: collabFor(env, alice) });
-    const page = await ws.createPage(ws.personal, { title: 'Handbook' });
-    const shared = await ws.sharePage(page);
-    const sub = addPage(shared.tree, { title: 'Policies', parent: page });
-    insertBlocks(await shared.doc(sub), [{ text: 'Be kind' }]);
-    await shared.flushAll();
-    await ws.moveToSpace(shared, sub, ws.personal, null);
-    expect(getPage(shared.tree, sub)).toBe(null);
-    expect(getPage(ws.personal.tree, sub).title).toBe('Policies');
-    expect(deltaText(listBlocks(await ws.personal.doc(sub))[0].delta)).toBe('Be kind');
-    shared.close();
-  });
-
-  it('needs a Puter account to share', async () => {
-    const ws = await workspace();
-    const page = await ws.createPage(ws.personal, { title: 'x' });
-    await expect(ws.sharePage(page)).rejects.toThrow(/Puter account/);
   });
 });

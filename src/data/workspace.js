@@ -445,7 +445,7 @@ export class Workspace extends Emitter {
    * shared space on this person's collaboration server. Returns the space.
    */
   async sharePage(pageId, progress = () => {}) {
-    if (!this.collab) throw new Error('Sharing needs a Puter account.');
+    if (!this.collab) throw new Error('This workspace does not have a sharing service.');
     const from = this.personal;
     const root = getPage(from.tree, pageId);
     if (!root) throw new Error('This page no longer exists.');

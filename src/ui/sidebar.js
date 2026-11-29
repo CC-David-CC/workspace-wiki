@@ -137,7 +137,6 @@ export class Sidebar {
       this.navItem('fileUp', 'Import', () => this.app.importMarkdown()),
       this.navItem('trash', 'Trash', (e) => this.app.openTrash(e.currentTarget)),
       this.navItem('settings', 'Settings', () => this.app.openSettings()),
-      this.app.env === 'webos' ? null : h('a.powered', { href: 'https://developer.puter.com', target: '_blank', rel: 'noopener' }, 'Powered by Puter'),
     );
     const resizer = this.el.querySelector('.sidebar-resizer');
     this.el.replaceChildren(head, nav, h('div.sidebar-scroll', ...sections), foot);

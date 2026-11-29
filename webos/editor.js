@@ -60,7 +60,7 @@ async function load(bytes) {
   app?.destroy();
   backend=next;id=nextId;
   history.replaceState(null,'',location.pathname+location.search+'#home');
-  app = new App(root,{ws,user,env:'webos',puter:null});
+  app = new App(root,{ws,user,env:'webos'});
   await app.start();
   revision = clean = 0;
   ws.personal.on('edit',()=>{revision++;});

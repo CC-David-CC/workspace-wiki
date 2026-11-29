@@ -16,15 +16,13 @@ import { openMenu } from './menu.js';
 import { toast } from './toast.js';
 import { confirmDialog } from './dialog.js';
 import { prefs, setPref, getTheme, setTheme } from './prefs.js';
-import { avatar, personAvatar, setPictureSource } from './avatar.js';
+import { avatar, personAvatar } from './avatar.js';
 import { openSearch } from './search.js';
-import { openShare } from './share.js';
 import { openTrash, openSettings, openTemplates, openMoveTo, openShortcuts } from './dialogs.js';
 import { HomeView } from './home.js';
 import { openHistory } from './history.js';
 import { closeAllPopovers, hasOpenPopover } from './popover.js';
 import { installTooltips } from './tooltip.js';
-import { shareLink } from '../collab/protocol.js';
 import { CommentsPanel } from './comments.js';
 import { openCount } from '../data/comments.js';
 
@@ -36,21 +34,18 @@ const STATUS = {
 };
 
 export class App {
-  constructor(root, { ws, user, env, onSignOut = null, picture = null, puter = null }) {
+  constructor(root, { ws, user, env, picture = null }) {
     this.root = root;
     this.ws = ws;
     this.user = user;
     this.env = env;
-    this.onSignOut = onSignOut;
     this.picture = picture;
-    this.puter = puter;
     this.route = null;
     this.view = null;
     this.mobile = matchMedia('(max-width: 760px)');
   }
 
   async start() {
-    if (this.puter?.auth?.getProfilePicture) setPictureSource((name) => (name === this.user?.username ? this.puter.auth.getProfilePicture() : this.puter.auth.getProfilePicture(name)));
     this.lifecycle = new AbortController();
     const options = {signal:this.lifecycle.signal};
     this.build();
@@ -130,11 +125,10 @@ export class App {
     this.crumbs = h('nav.crumbs', { 'aria-label': 'Breadcrumb' });
     this.presence = h('div.presence', { 'aria-label': 'People here', role: 'group' });
     this.status = h('div.save-status', { role: 'status', 'aria-live': 'polite' });
-    this.shareBtn = h('button.btn.small.share-btn', { type: 'button', onclick: (e) => this.share(e.currentTarget) }, icon('share', 15), h('span', 'Share'));
     this.starBtn = h('button.icon-btn', { type: 'button', 'aria-label': 'Add to favorites', 'aria-pressed': 'false', 'data-tip': 'Favorite', onclick: () => this.toggleFavorite() }, icon('star', 17));
     this.commentsBtn = h('button.icon-btn.comments-btn', { type: 'button', 'aria-label': 'Comments', 'aria-pressed': 'false', 'data-tip': 'Comments', onclick: () => this.comments.toggle() }, icon('messageSquare', 17), h('span.comments-count'));
     this.moreBtn = h('button.icon-btn', { type: 'button', 'aria-label': 'Page options', 'aria-haspopup': 'menu', 'data-tip': 'Page options', onclick: (e) => this.openPageMenu(e.currentTarget, this.space(), this.route?.page) }, icon('more', 18));
-    this.topbar = h('header.topbar', this.openBtn, this.crumbs, h('div.topbar-right', this.presence, this.status, this.shareBtn, this.commentsBtn, this.starBtn, this.moreBtn));
+    this.topbar = h('header.topbar', this.openBtn, this.crumbs, h('div.topbar-right', this.presence, this.status, this.commentsBtn, this.starBtn, this.moreBtn));
     this.scroll = h('div.page-scroll', { id: 'main-scroll' });
     this.comments = new CommentsPanel(this);
     this.main = h('main.main', { id: 'main', tabindex: '-1' }, this.topbar, h('div.main-body', this.scroll, this.comments.el));
@@ -335,7 +329,6 @@ export class App {
 
   setDocumentTitle(t) {
     document.title = `${t} - Wiki`;
-    this.puter?.ui?.setWindowTitle?.(`${t} - Wiki`);
   }
 
   /* ---------- top bar ---------- */
@@ -346,12 +339,12 @@ export class App {
     this.crumbs.replaceChildren();
     if (!page) {
       if (this.route?.view === 'home') this.crumbs.append(h('span.crumb.current', icon('home', 15), h('span', 'Home')));
-      for (const el of [this.shareBtn, this.starBtn, this.moreBtn, this.commentsBtn]) el.hidden = true;
+      for (const el of [this.starBtn, this.moreBtn, this.commentsBtn]) el.hidden = true;
       this.presence.replaceChildren();
       if (this.comments?.isOpen) this.comments.close();
       return;
     }
-    for (const el of [this.shareBtn, this.starBtn, this.moreBtn]) el.hidden = false;
+    for (const el of [this.starBtn, this.moreBtn]) el.hidden = false;
     this.updateCommentButton();
     const chain = ancestors(space.tree, page.id);
     const list = h('ol.crumb-list');
@@ -376,9 +369,6 @@ export class App {
     this.starBtn.setAttribute('aria-pressed', String(fav));
     this.starBtn.setAttribute('aria-label', fav ? 'Remove from favorites' : 'Add to favorites');
     this.starBtn.classList.toggle('on', fav);
-    this.shareBtn.hidden = this.env === 'webos';
-    this.shareBtn.classList.toggle('shared', space.kind === 'shared');
-    this.shareBtn.querySelector('span').textContent = space.kind === 'shared' ? 'Shared' : 'Share';
     this.renderPresence();
   }
 
@@ -518,7 +508,6 @@ export class App {
   }
 
   linkFor(space, pageId, block = null) {
-    if (space.kind === 'shared') return shareLink(space.server, space.room, null, pageId);
     const url = new URL(location.href);
     url.hash = `#/${space.id}/${pageId}${block ? `/${block}` : ''}`;
     return url.href;
@@ -538,25 +527,6 @@ export class App {
     const id = await this.ws.duplicate(space, pageId);
     this.toast('Page duplicated');
     this.open(space, id);
-  }
-
-  share(anchor) {
-    if (!this.ws.collab) return;
-    const space = this.space();
-    if (!space || !this.route?.page) return;
-    openShare(this, anchor, space, this.route.page);
-  }
-
-  async fetchTitle(url) {
-    if (!this.puter?.net?.fetch) return null;
-    try {
-      const res = await Promise.race([this.puter.net.fetch(url), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 6000))]);
-      const html = (await res.text()).slice(0, 200000);
-      const doc = new DOMParser().parseFromString(html, 'text/html');
-      return (doc.querySelector('meta[property="og:title"]')?.content || doc.title || '').trim() || null;
-    } catch {
-      return null;
-    }
   }
 
   openPageMenu(anchor, space, pageId, { fromSidebar = false } = {}) {
@@ -724,14 +694,7 @@ export class App {
       { label: 'Settings', icon: 'settings', run: () => this.openSettings() },
       { label: 'Keyboard shortcuts', icon: 'keyboard', hint: `${modLabel}/`, run: () => openShortcuts() },
     ];
-    // Inside the Puter desktop the session belongs to Puter, so there is no sign-out here.
-    if (this.env !== 'app' && this.onSignOut) items.push({ type: 'sep' }, { label: 'Sign out', icon: 'logOut', run: () => this.signOut() });
     openMenu(anchor, items, { label: 'Account' });
-  }
-
-  async signOut() {
-    await this.ws.flushAll().catch(() => {});
-    this.onSignOut?.();
   }
 
   /** Opens a shared space from an invitation or a link. */

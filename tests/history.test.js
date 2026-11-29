@@ -6,8 +6,6 @@ import { addPage } from '../src/data/tree.js';
 import { insertBlock, listBlocks, setText } from '../src/data/page.js';
 import { restoreBlocks } from '../src/ui/history.js';
 import { deltaText } from '../src/data/richtext.js';
-import { fakePuter, alice } from './helpers/puter.js';
-import { encode, decode, hash } from '../src/collab/protocol.js';
 
 const texts = (doc) => listBlocks(doc).map((b) => deltaText(b.delta));
 
@@ -53,29 +51,5 @@ describe('page history', () => {
     expect(listBlocks(doc).map((b) => b.id)).toEqual(listBlocks(version).map((b) => b.id));
     undo.undo();
     expect(texts(doc)).toEqual(['new body']);
-  });
-
-  it('keeps shared checkpoints as versions', async () => {
-    const env = fakePuter();
-    env.forget();
-    const room = 'room0000hist';
-    const tree = new Y.Doc();
-    const page = addPage(tree, { title: 'P' });
-    const pdoc = new Y.Doc();
-    insertBlock(pdoc, { text: 'v1' });
-    await env.service().call(alice, { op: 'create', room, docs: { tree: encode(Y.encodeStateAsUpdate(tree)), [page]: encode(Y.encodeStateAsUpdate(pdoc)) } });
-    // An edit more than half an hour later checkpoints and keeps the old one.
-    env.now += 31 * 60_000;
-    const before = Y.encodeStateVector(pdoc);
-    insertBlock(pdoc, { text: 'v2' });
-    const update = Y.encodeStateAsUpdate(pdoc, before);
-    await env.service().call(alice, { op: 'commit', room, doc: page, update: encode(update), id: await hash(update) });
-    const { versions } = await env.service().call(alice, { op: 'history.list', room, doc: page });
-    expect(versions).toHaveLength(2);
-    const oldest = versions.sort((a, b) => a.at - b.at)[0];
-    const { state } = await env.service().call(alice, { op: 'history.get', room, doc: page, at: oldest.at });
-    const old = new Y.Doc();
-    Y.applyUpdate(old, decode(state));
-    expect(texts(old)).toEqual(['v1']);
   });
 });

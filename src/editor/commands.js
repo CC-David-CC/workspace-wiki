@@ -13,7 +13,7 @@ export const INSERTABLE = [
   { type: 'code', label: 'Code', icon: 'codeXml', keywords: 'code snippet pre monospace', description: 'A code snippet', shortcut: '```' },
   { type: 'divider', label: 'Divider', icon: 'minus', keywords: 'divider line separator hr', description: 'Separate sections', shortcut: '---' },
   { type: 'table', label: 'Table', icon: 'table', keywords: 'table grid rows columns', description: 'A simple table' },
-  { type: 'image', label: 'Image', icon: 'image', keywords: 'image picture photo upload', description: 'Upload or link an image' },
+  { type: 'image', label: 'Image', icon: 'image', keywords: 'image picture photo upload', description: 'Upload an image' },
   { type: 'bookmark', label: 'Web bookmark', icon: 'bookmark', keywords: 'bookmark link url web embed', description: 'Save a link' },
 ];
 

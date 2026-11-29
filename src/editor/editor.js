@@ -364,21 +364,7 @@ export class Editor {
     file.addEventListener('change', () => file.files[0] && this.uploadImage(id, file.files[0]));
     const up = h('button.btn.small', { type: 'button' }, icon('upload', 15), 'Upload');
     up.addEventListener('click', () => file.click());
-    const linkBtn = h('button.btn.small.ghost', { type: 'button' }, icon('link', 15), 'Link');
-    linkBtn.addEventListener('click', () => {
-      const input = h('input.field', { type: 'url', placeholder: 'Paste an image link', 'aria-label': 'Image link' });
-      const form = h('form.inline-form', input, h('button.btn.primary.small', { type: 'submit' }, 'Embed'));
-      form.addEventListener('submit', (e) => {
-        e.preventDefault();
-        const url = safeUrl(input.value);
-        if (url && /^https?:/i.test(url)) P.setBlock(this.doc, id, { url });
-        else input.setCustomValidity('Enter a web address that starts with https://');
-        input.reportValidity();
-      });
-      linkBtn.parentElement.replaceWith(form);
-      input.focus();
-    });
-    return h('div.media-empty.picker', icon('image', 18), h('span', 'Add an image'), h('div.media-actions', up, linkBtn), file);
+    return h('div.media-empty.picker', icon('image', 18), h('span', 'Add an image'), h('div.media-actions', up), file);
   }
 
   async uploadImage(id, fileOrBlob) {

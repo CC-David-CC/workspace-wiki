@@ -81,15 +81,10 @@ describe('app shell', () => {
     expect(childrenOf(space.tree).map((p) => p.title)).toContain('Notes');
   });
 
-  it('offers sign-out on the web but not inside the Puter desktop', async () => {
-    await mount({ env: 'web' });
+  it('keeps identity controls in the WebOS host', async () => {
+    await mount({ env: 'webos' });
     app.openAccountMenu(document.querySelector('.ws-button'));
-    expect([...document.querySelectorAll('.menu-item')].map((m) => m.textContent)).toContain('Sign out');
-    closeAllPopovers();
-    app.ws.close();
-    await mount({ env: 'app', onSignOut: null });
-    app.openAccountMenu(document.querySelector('.ws-button'));
-    expect([...document.querySelectorAll('.menu-item')].map((m) => m.textContent).join(' ')).not.toContain('Sign out');
+    expect(document.querySelector('.menu').textContent).not.toContain('Sign out');
   });
 
   it('finds pages with quick search', async () => {
@@ -146,7 +141,7 @@ describe('accessibility (axe)', () => {
     app.comments.open();
     expect(await violations()).toEqual([]);
     app.comments.close();
-    for (const open of [() => app.openSearch(), () => app.openSettings(), () => app.openTemplates(), () => app.share(document.querySelector('.share-btn'))]) {
+    for (const open of [() => app.openSearch(), () => app.openSettings(), () => app.openTemplates()]) {
       open();
       await tick(10);
       expect(await violations()).toEqual([]);

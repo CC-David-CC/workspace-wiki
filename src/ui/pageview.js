@@ -132,7 +132,6 @@ export class PageView {
       searchPages: (q) => this.ws.search(q, { limit: 12 }).filter((r) => r.page.id !== this.pageId),
       focusTitle: () => this.focusTitle(),
       copyBlockLink: (blockId) => app.copyLink(this.space, this.pageId, blockId),
-      fetchTitle: (url) => app.fetchTitle(url),
       onTextChange: () => {
         this.indexSoon?.();
         this.touch();

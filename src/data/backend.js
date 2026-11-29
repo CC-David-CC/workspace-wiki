@@ -1,92 +1,4 @@
-/**
- * Storage backends for personal pages. The rest of the app only uses this
- * small interface:
- *
- *   read(path)  -> { bytes: Uint8Array, modified } | null
- *   write(path, bytes | Blob) -> { modified }
- *   stat(path)  -> { modified, size } | null
- *   remove(path)                      (missing files are not an error)
- *   list(dir)   -> [{ name, isDir, modified }]
- *
- * With Puter, relative paths resolve inside the app's own folder in the
- * user's cloud, so every page is a file the user owns. puter.kv is never
- * used for page content or files; it only holds small settings and lists.
- */
-
-export function isMissing(err) {
-  const code = String(err?.code || err?.error?.code || '');
-  const msg = String(err?.message || err?.error?.message || err || '');
-  return code === 'subject_does_not_exist' || code === 'not_found' || code === 'dest_does_not_exist' || err?.status === 404 || /does not exist|not found|no such/i.test(msg);
-}
-
-const modifiedOf = (item) => {
-  const m = Number(item?.modified ?? item?.mtime ?? 0);
-  // Puter reports seconds; keep milliseconds everywhere.
-  return m && m < 1e12 ? m * 1000 : m;
-};
-
-export function puterBackend(puter, root = 'wiki') {
-  const p = (path) => `${root}/${path}`;
-  return {
-    kind: 'puter',
-    async read(path) {
-      try {
-        const blob = await puter.fs.read(p(path));
-        return { bytes: new Uint8Array(await blob.arrayBuffer()), modified: null };
-      } catch (err) {
-        if (isMissing(err)) return null;
-        throw err;
-      }
-    },
-    async readBlob(path) {
-      try {
-        return await puter.fs.read(p(path));
-      } catch (err) {
-        if (isMissing(err)) return null;
-        throw err;
-      }
-    },
-    async write(path, data) {
-      const item = await puter.fs.write(p(path), data instanceof Blob ? data : new Blob([data]), { overwrite: true, dedupeName: false, createMissingParents: true });
-      return { modified: modifiedOf(item) || Date.now(), size: item?.size ?? null };
-    },
-    async stat(path) {
-      try {
-        const item = await puter.fs.stat(p(path));
-        return { modified: modifiedOf(item), size: item.size };
-      } catch (err) {
-        if (isMissing(err)) return null;
-        throw err;
-      }
-    },
-    async remove(path) {
-      try {
-        await puter.fs.delete(p(path));
-      } catch (err) {
-        if (!isMissing(err)) throw err;
-      }
-    },
-    async list(dir) {
-      try {
-        const items = await puter.fs.readdir(p(dir));
-        return items.map((it) => ({ name: it.name, isDir: Boolean(it.is_dir ?? it.isDir), modified: modifiedOf(it) }));
-      } catch (err) {
-        if (isMissing(err)) return [];
-        throw err;
-      }
-    },
-    /** Watches the folder for writes from other devices, when Puter supports it. */
-    async watch(onChange) {
-      if (!puter.events?.onLocal) return null;
-      try {
-        const sub = await puter.events.onLocal(`fs:${root}`, ({ event }) => onChange(event), { onError: () => {} });
-        return () => sub.off();
-      } catch {
-        return null;
-      }
-    },
-  };
-}
+/** Local storage adapters for the wiki and its test fixtures. */
 
 /** In-memory backend for tests. */
 export function memoryBackend() {
@@ -193,18 +105,6 @@ export async function indexedDbBackend(name = 'wiki-local') {
         names.set(rest.split('/')[0], { name: rest.split('/')[0], isDir: rest.includes('/'), modified: 0 });
       }
       return [...names.values()];
-    },
-  };
-}
-
-/** Small structured settings: puter.kv when signed in, localStorage otherwise. */
-export function puterKv(puter) {
-  return {
-    async get(key) {
-      return puter.kv.get(key);
-    },
-    async set(key, value) {
-      return puter.kv.set(key, value);
     },
   };
 }
