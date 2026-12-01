@@ -10,4 +10,10 @@ In **Page options**, use **Save page version** to keep a checkpoint immediately.
 
 **Page options → Export → Web page (HTML)** embeds project raster images in the downloaded page for offline reading. Markdown exports text and structure. Internal page links are navigable in the editable project. Open validates image references in the current pages, page history, and cover metadata before replacing the workspace. Body text already saved in the project is searchable immediately after reopen.
 
-The PostgreSQL candidate uses WebOS login and Files revisions. The independent build writes a source and asset receipt in the output folder. [Relation keys and authorization](server/DEPENDENCIES.md)
+## Storage and procedure receipts
+
+The signed-in server keeps the page tree, blocks, tables, comments, checkpoints and attachment references in PostgreSQL. My files keeps the project name, permissions and accepted revision. It generates the editable `.workspacewiki` project when you open or download a revision. Earlier saved file bytes and uploaded attachments keep their original checksums. [Relation keys and authorization](server/DEPENDENCIES.md#generated-editions-and-exact-procedure-receipts)
+
+An assigned copy of an earlier published handbook retains its exact checksum. The worker can acknowledge that published revision. Saving an edit creates a new generated revision. When a manager publishes it, earlier receipts still point to the previous wording. If another editor advances the accepted revision, use **Save as** to preserve your draft in a separate file before reopening the newer edition.
+
+The independent build writes its source and asset receipt in the output folder. The ksu.codes preview still requires the physical-phone replay before general availability.
