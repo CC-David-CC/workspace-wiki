@@ -10,6 +10,7 @@ import {Workspace} from '../src/data/workspace.js';
 import {App} from '../src/ui/app.js';
 import {applyTheme} from '../src/ui/prefs.js';
 import {makeDoc,Y} from '../src/data/ydoc.js';
+import {flushPendingEdits,hasPendingEdits} from '../src/lib/dom.js';
 import {editorBytes,projectSnapshot} from './project.js';
 import {allPages} from '../src/data/tree.js';
 import {listBlocks,pageText} from '../src/data/page.js';
@@ -81,6 +82,7 @@ async function load(bytes) {
   const ws = new Workspace({user,backend:next,kv,collab:null});
   await ws.start();
   if (bytes) ws.seedPersonalSearch(searchText);
+  flushPendingEdits();
   app?.destroy();
   backend=next;id=nextId;
   history.replaceState(null,'',location.pathname+location.search+'#home');
@@ -93,13 +95,14 @@ async function load(bytes) {
 window.webosProject = {
   workspace_ready:()=>true,
   async startSession(value) {applyTheme();identity=value;await load(null);},
-  project_identity:()=>id, project_dirty:()=>revision !== clean,
+  project_identity:()=>id, project_dirty:()=>revision !== clean || hasPendingEdits(),
   async open_project(name,bytes) {await load(bytes);return true;},
   async project_snapshot() {
+    flushPendingEdits();
     await app.ws.personal.ensureSaved();
     const doc = projectSnapshot(id,backend.files,app.ws.favorites);
     return {bytes:new TextEncoder().encode(JSON.stringify(doc)),revision:String(revision)};
   },
-  project_saved(value) {clean=Number(value);return clean === revision;},
+  project_saved(value) {clean=Number(value);return clean === revision && !hasPendingEdits();},
   take_file_request:()=>null,
 };

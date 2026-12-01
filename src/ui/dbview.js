@@ -3,7 +3,7 @@
  * sorts, search, and editing properties and values. Each row is a page;
  * opening it shows its properties above its own content (RowProperties).
  */
-import { h, debounce, announce, fill } from '../lib/dom.js';
+import { h, debounce, deferEdit, announce, fill } from '../lib/dom.js';
 import { icon, pageIcon } from '../lib/icons.js';
 import { COLORS, safeUrl } from '../lib/sanitize.js';
 import * as D from '../data/database.js';
@@ -52,7 +52,7 @@ export function valueEditor(prop, value, ctx) {
   const set = (v) => D.setValue(doc, rowId, prop.id, v);
   if (prop.type === 'title') {
     const input = h('input.cell-input.title-input', { type: 'text', value: ctx.page?.title || '', placeholder: 'Untitled', 'aria-label': prop.name, readOnly });
-    const save = debounce(() => updatePage(ctx.space.tree, rowId, { title: input.value.trim().slice(0, 300) }, ctx.by), 300);
+    const save = deferEdit(() => updatePage(ctx.space.tree, rowId, { title: input.value.trim().slice(0, 300) }, ctx.by), 300);
     input.addEventListener('input', save);
     input.addEventListener('blur', () => save.flush());
     input.addEventListener('keydown', (e) => {
@@ -72,7 +72,7 @@ export function valueEditor(prop, value, ctx) {
     case 'email':
     case 'phone': {
       const input = h('input.cell-input', { type: prop.type === 'url' ? 'url' : prop.type === 'email' ? 'email' : prop.type === 'phone' ? 'tel' : 'text', value: value ?? '', 'aria-label': prop.name, placeholder: prop.type === 'text' ? '' : 'Empty' });
-      const save = debounce(() => set(input.value.slice(0, 2000)), 400);
+      const save = deferEdit(() => set(input.value.slice(0, 2000)), 400);
       input.addEventListener('input', save);
       input.addEventListener('blur', () => save.flush());
       const wrap = h('div.cell-edit', input);
@@ -654,7 +654,7 @@ export class DatabaseView {
               valueEl.addEventListener('change', () => save(now().map((x, j) => (j === i ? { ...x, value: valueEl.value } : x))));
             } else {
               valueEl = h('input.field.small', { type: kind === 'number' ? 'number' : kind === 'date' ? 'date' : 'text', value: f.value ?? '', 'aria-label': 'Value', placeholder: 'Value' });
-              valueEl.addEventListener('input', debounce(() => save(now().map((x, j) => (j === i ? { ...x, value: valueEl.value } : x))), 300));
+              valueEl.addEventListener('input', deferEdit(() => save(now().map((x, j) => (j === i ? { ...x, value: valueEl.value } : x))), 300));
             }
           }
           const remove = h('button.icon-btn', { type: 'button', 'aria-label': 'Remove filter', onclick: () => {

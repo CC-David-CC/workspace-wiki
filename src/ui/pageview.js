@@ -2,7 +2,7 @@
  * One open page: cover, icon, title, then the block editor (or a database,
  * or a database row's properties above its own content).
  */
-import { h, debounce, announce } from '../lib/dom.js';
+import { h, debounce, deferEdit, announce } from '../lib/dom.js';
 import { icon, pageIcon, hasIcon } from '../lib/icons.js';
 import { getPage, updatePage, childrenOf, displayTitle, isTrashed } from '../data/tree.js';
 import { listBlocks, insertBlock } from '../data/page.js';
@@ -192,14 +192,14 @@ export class PageView {
     setTimeout(() => el.classList.remove('flash'), 1600);
   }
 
-  touch = debounce(() => {
+  touch = deferEdit(() => {
     if (this.space.canEdit && !this.destroyed) updatePage(this.space.tree, this.pageId, {}, this.ws.by);
   }, 4000);
 
   renderFooterSoon = debounce(() => !this.destroyed && this.renderFooter(), 400);
 
   bindTitle() {
-    const save = debounce(() => {
+    const save = deferEdit(() => {
       const text = this.title.textContent.replace(/\s+/g, ' ').trim().slice(0, 300);
       if (text !== (this.page?.title || '')) updatePage(this.space.tree, this.pageId, { title: text }, this.ws.by);
     }, 250);

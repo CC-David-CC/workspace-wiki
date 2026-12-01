@@ -43,3 +43,13 @@ describe('editable native project facts',()=>{
     expect(()=>editorBytes(2,{path:'pages/a.ywk',blocks:[{id:'b',order:'k',type:'paragraph',indent:0,delta:[{retain:2}]}]})).toThrow();
   });
 });
+
+it('includes deferred edit metadata in the save even when a cell write schedules it',async()=>{
+  const {deferEdit,hasPendingEdits,flushPendingEdits}=await import('../src/lib/dom.js');
+  const saved=[];
+  const stamp=deferEdit(()=>saved.push('timestamp'),4000);
+  const cell=deferEdit(()=>{saved.push('cell');stamp();},400);
+  cell();expect(hasPendingEdits()).toBe(true);
+  flushPendingEdits();expect(saved).toEqual(['cell','timestamp']);expect(hasPendingEdits()).toBe(false);
+  stamp.flush();expect(saved).toEqual(['cell','timestamp']);
+});

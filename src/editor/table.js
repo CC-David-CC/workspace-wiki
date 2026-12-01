@@ -3,7 +3,7 @@
  * Each cell saves on its own (see data/table.js), shortly after typing, so
  * people editing different cells never overwrite each other.
  */
-import { h, debounce, fill } from '../lib/dom.js';
+import { h, deferEdit, fill } from '../lib/dom.js';
 import { icon } from '../lib/icons.js';
 import * as T from '../data/table.js';
 import { openMenu } from '../ui/menu.js';
@@ -43,7 +43,7 @@ export function renderTable(editor, main, b) {
   main._save?.flush();
   const typed = new Set();
   main._typed = typed;
-  const save = debounce(() => {
+  const save = deferEdit(() => {
     if (!typed.size || !editor.blocks.has(b.id)) return typed.clear();
     const changes = [...typed].map((cell) => ({ row: cell.dataset.row, col: cell.dataset.col, text: cell.textContent }));
     typed.clear();

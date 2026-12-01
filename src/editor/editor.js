@@ -10,7 +10,7 @@ import { Y, LOCAL } from '../data/ydoc.js';
 import * as P from '../data/page.js';
 import { domToDelta, renderDelta, getSelectionOffsets, setSelectionOffsets, formatAt, deltaText, textLength, splitDelta, applyDelta, cleanDelta } from '../data/richtext.js';
 import { markdownToBlocks, htmlToBlocks, blocksToMarkdown, blocksToHtml } from '../data/markdown.js';
-import { h, modKey, modLabel, announce, debounce, fill } from '../lib/dom.js';
+import { h, modKey, modLabel, announce, deferEdit, fill } from '../lib/dom.js';
 import { icon, pageIcon, hasIcon } from '../lib/icons.js';
 import { safeUrl, COLORS } from '../lib/sanitize.js';
 import { Menu, openMenu } from '../ui/menu.js';
@@ -337,7 +337,7 @@ export class Editor {
     }
     const caption = h('div.media-caption', { contenteditable: this.readOnly ? 'false' : 'true', role: 'textbox', 'aria-label': 'Image caption', 'data-placeholder': 'Add a caption' });
     caption.textContent = b.caption || '';
-    caption.addEventListener('input', debounce(() => P.setBlock(this.doc, b.id, { caption: caption.textContent.slice(0, 1000) || null }), 400));
+    caption.addEventListener('input', deferEdit(() => P.setBlock(this.doc, b.id, { caption: caption.textContent.slice(0, 1000) || null }), 400));
     caption.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
         e.preventDefault();

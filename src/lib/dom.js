@@ -70,18 +70,21 @@ export function announce(text) {
   }, 30);
 }
 
-export function debounce(fn, ms) {
+export function debounce(fn, ms, pending = null) {
   let t = 0;
   let last = null;
   const wrapped = (...args) => {
     clearTimeout(t);
     last = args;
+    pending?.add(wrapped);
     t = setTimeout(() => {
       last = null;
+      pending?.delete(wrapped);
       fn(...args);
     }, ms);
   };
   wrapped.cancel = () => {
+    pending?.delete(wrapped);
     clearTimeout(t);
     last = null;
   };
@@ -92,6 +95,15 @@ export function debounce(fn, ms) {
     fn(...args);
   };
   return wrapped;
+}
+
+// Each hosted editor has its own window. Only callbacks that change document
+// data join this set. Search, presentation and index timers can run normally.
+const pendingEdits = new Set();
+export const deferEdit = (fn, ms) => debounce(fn, ms, pendingEdits);
+export const hasPendingEdits = () => pendingEdits.size > 0;
+export function flushPendingEdits() {
+  for (const edit of pendingEdits) edit.flush();
 }
 
 export const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
