@@ -9,7 +9,8 @@ import {memoryBackend,memoryKv} from '../src/data/backend.js';
 import {Workspace} from '../src/data/workspace.js';
 import {App} from '../src/ui/app.js';
 import {applyTheme} from '../src/ui/prefs.js';
-import {makeDoc,Y,encodeBase64,decodeBase64} from '../src/data/ydoc.js';
+import {makeDoc,Y} from '../src/data/ydoc.js';
+import {editorBytes,projectSnapshot} from './project.js';
 import {allPages} from '../src/data/tree.js';
 import {listBlocks,pageText} from '../src/data/page.js';
 import {sha256Hex} from '../src/lib/hash.js';
@@ -24,13 +25,16 @@ async function load(bytes) {
   const searchText = new Map();
   if (bytes) {
     const data = JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
-    if (data?.app !== 'workspace-wiki' || data.version !== 1 || typeof data.id !== 'string' ||
+    if (data?.app !== 'workspace-wiki' || ![1,2].includes(data.version) || typeof data.id !== 'string' ||
         !Array.isArray(data.files) || !Array.isArray(data.favorites)) invalid();
     nextId = data.id;
     const assets = new Set();
+    const pageIds = new Set(), memberPages = new Set();
     for (const file of data.files) {
       if (typeof file.path !== 'string' || next.files.has(file.path)) invalid();
-      const state = decodeBase64(file.data);
+      const memberPage = /^(?:pages|history)\/([a-z0-9]+)/.exec(file.path);
+      if (memberPage) memberPages.add(memberPage[1]);
+      const state = editorBytes(data.version,file);
       if (/^assets\/[a-f0-9]{64}$/.test(file.path)) {
         if (file.path !== 'assets/'+await sha256Hex(state)) invalid();
       } else {
@@ -43,6 +47,7 @@ async function load(bytes) {
             const checked = new Set();
             for (const page of pages) {
               if (!/^[a-z0-9]{1,40}$/.test(page.id) || page.id === 'tree') invalid();
+              pageIds.add(page.id);
               if (page.cover?.asset) assets.add(page.cover.asset);
               const branch = new Set();
               for (let id = page.id; id != null && !checked.has(id); id = parents.get(id)) {
@@ -64,6 +69,8 @@ async function load(bytes) {
     }
     if ([...assets].some((hash) => !next.files.has('assets/' + hash))) invalid();
     if (!next.files.has('tree.ywk') || data.favorites.some(f=>f?.space !== 'personal' || typeof f.page !== 'string')) invalid();
+    if ([...memberPages].some(id => !pageIds.has(id)) || data.favorites.some(f => !pageIds.has(f.page)) ||
+        new Set(data.favorites.map(f => f.page)).size !== data.favorites.length) invalid();
     await kv.set('wiki:favorites',data.favorites);
   } else {
     const empty = makeDoc();
@@ -90,8 +97,7 @@ window.webosProject = {
   async open_project(name,bytes) {await load(bytes);return true;},
   async project_snapshot() {
     await app.ws.personal.ensureSaved();
-    const files = Array.from(backend.files,([path,entry])=>({path,data:encodeBase64(entry.bytes)}));
-    const doc = {app:'workspace-wiki',version:1,id,files,favorites:app.ws.favorites};
+    const doc = projectSnapshot(id,backend.files,app.ws.favorites);
     return {bytes:new TextEncoder().encode(JSON.stringify(doc)),revision:String(revision)};
   },
   project_saved(value) {clean=Number(value);return clean === revision;},

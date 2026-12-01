@@ -2,7 +2,7 @@
 
 Create a page tree, link notes, organize information in tables, add images, and import Markdown. Open **Office → Workspace Wiki**.
 
-Save an editable `.workspacewiki` project in **My files** and reopen it from Files. The project contains the page tree, history, comments, favorites, and images. Anon projects are temporary within the guest session.
+Save an editable `.workspacewiki` project in **My files** and reopen it from Files. The editable JSON contains the page tree, current blocks, checkpoints, tables, comments, favorites and image bytes. Anon projects are temporary within the guest session.
 
 With Node 24.22.3, run `npm ci`, `npm test -- --maxWorkers=2`, and `npm run build`. The JavaScript editor and Yjs document model are packaged for the WebOS Desktop document host. [Integration and review notes](WEBOS.md)
 

@@ -256,13 +256,17 @@ export function deleteView(doc, id) {
 /** Copies a database's schema, views and rows into another document. */
 export function cloneDatabase(src, dst, rowId = (id) => id) {
   if (!isDatabase(src)) return;
+  restoreDatabase(dst, { props: listProps(src), views: listViews(src), rows: listRows(src) }, rowId);
+}
+
+export function restoreDatabase(dst, data, rowId = (id) => id) {
   local(dst, () => {
     const props = sub(dst, 'props');
     const views = sub(dst, 'views');
     const rows = sub(dst, 'rows');
-    for (const { id, ...p } of listProps(src)) writeEntry(props, id, p);
-    for (const { id, ...v } of listViews(src)) writeEntry(views, id, v);
-    for (const r of listRows(src)) {
+    for (const { id, ...p } of data.props) writeEntry(props, id, p);
+    for (const { id, ...v } of data.views) writeEntry(views, id, v);
+    for (const r of data.rows) {
       const m = new Y.Map();
       m.set('order', r.order);
       for (const [k, v] of Object.entries(r.values)) m.set(k, v);
