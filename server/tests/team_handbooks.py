@@ -10,7 +10,7 @@ from uuid import uuid4
 import psycopg
 
 
-def verify(database,clean):
+def verify(database,clean,generated=False):
     if not database.startswith('webos_qa_wiki_'):
         raise ValueError('Disposable Wiki database required')
     results=[]
@@ -63,7 +63,7 @@ def verify(database,clean):
             return f'{rev[0]}.{rev[1]}'
 
         def save(name,doc,prev=None):
-            b=json.dumps(doc,ensure_ascii=False).encode()
+            b=doc if isinstance(doc,bytes) else json.dumps(doc,ensure_ascii=False).encode()
             return sql("SELECT * FROM webos_files.accept_file(%s,%s,%s,%s,%s)",
                 ([name],prev[2] if prev else None,b,sha256(b).hexdigest(),token(prev) if prev else None)).fetchone()
 
@@ -187,5 +187,54 @@ def verify(database,clean):
                         'Independent working copy retains the source project, tree and checkpoints',
                         'A changed revision records the contributing worker and returns the same receipt on retry',
                         'Manager and worker can reopen their own files after the grant is withdrawn'])
+        if generated:
+            assert one("""SELECT codec FROM webos_files.revision
+                WHERE (subject,id,ordinal)=(%s,%s,2)""",manager[0],home[0])=='workspace-wiki/2-json-1'
+            name='Previously published handbook.workspacewiki'
+            local='Archived receiving copy.workspacewiki'
+            legacy_bytes=json.dumps(clean,ensure_ascii=False,indent=2).encode()
+            sql("DELETE FROM webos_files.project_extension WHERE extension='.workspacewiki'")
+            with session(manager):
+                previous=save(name,legacy_bytes)
+                target=share(name,'edit',previous)
+                previous_issue=publish(previous)
+            sql("INSERT INTO webos_files.project_extension VALUES('.workspacewiki','workspace-wiki/2-json-1')")
+            bytes_before=one('SELECT count(*) FROM webos_files.content')
+            home_limit=one('SELECT home_bytes FROM webos_files.tree_config')
+            worker_used=one('SELECT coalesce(sum(size),0) FROM webos_files.current_entry WHERE subject=%s',worker[0])
+            sql('UPDATE webos_files.tree_config SET home_bytes=%s',(worker_used+previous[3]-1,))
+            with session(worker):
+                deny('Archived copy still enforces the worker’s byte quota','42501',lambda:take(target,local,uuid4()))
+                deny('Quota denial leaves no destination','WF404',lambda:info(local))
+            sql('UPDATE webos_files.tree_config SET home_bytes=%s',(home_limit,))
+            with session(worker):
+                deny('Archived copy cannot replace an existing working file','WF409',lambda:take(target,current_copy,uuid4()))
+                request=uuid4()
+                item=take(target,local,request)
+                assert take(target,local,request)==item
+                archived=info(local)
+                assert archived[2]==previous[2] and archived[3]==len(legacy_bytes)
+                assert one('SELECT webos_files.read_piece(%s,%s,%s,0,%s)',[local],*archived[:2],archived[3])==legacy_bytes
+                prior_status=status(local,archived)['publications'][0]
+                assert prior_status['id']==str(previous_issue) and prior_status['digest']==previous[2]
+                stamp=acknowledge(local,archived,previous_issue)
+                assert acknowledge(local,archived,previous_issue)==stamp
+            assert one('SELECT count(*) FROM webos_files.content')==bytes_before
+            with session(worker):
+                proposal=save(local,revised,archived)
+                new_edition=submit(target,local,proposal,previous)
+                assert new_edition==f'{previous[0]}.2' and submit(target,local,proposal,previous)==new_edition
+            with session(manager):
+                latest=info(name)
+                assert latest[2]==proposal[2] and read(name,latest)==revised
+                history=status(name,latest)['publications']
+                assert len(history)==1 and history[0]['digest']==previous[2] and not history[0]['current']
+                assert history[0]['receipts'][0]['worker']==worker[0]
+            for who,revision in ((manager[0],previous),(worker[0],archived)):
+                assert one('SELECT webos_files.revision_bytes(%s,%s,%s)',who,*revision[:2])==legacy_bytes
+            assert one("""SELECT codec FROM webos_files.revision
+                WHERE (subject,id,ordinal)=(%s,%s,2)""",manager[0],previous[0])=='workspace-wiki/2-json-1'
+            results.extend(['An archived publication is copied byte for byte with no new blob and acknowledged idempotently',
+                            'The next team edit generates a new edition and preserves earlier bytes and receipts'])
         db.rollback()
     return results

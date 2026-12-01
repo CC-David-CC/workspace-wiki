@@ -10,7 +10,7 @@ from uuid import uuid4
 import psycopg
 
 
-def verify(database, projects):
+def verify(database, projects, generated=False):
     if not database.startswith('webos_qa_wiki_'):
         raise ValueError('A private Wiki qualification database is required')
     checks = []
@@ -60,7 +60,12 @@ def verify(database, projects):
                 f'{previous[0]}.{previous[1]}' if previous else None)).fetchone()
 
         def open_file(path, rev):
-            return json.loads(sql('SELECT webos_wiki.open_native(%s,%s,%s)',([path],*rev[:2])).fetchone()[0])
+            model=json.loads(sql('SELECT webos_wiki.open_native(%s,%s,%s)',([path],*rev[:2])).fetchone()[0])
+            if generated:
+                rendered,=sql('SELECT webos_files.open_generated(%s,%s,%s)',([path],*rev[:2])).fetchone()
+                assert rendered is not None and sha256(rendered).hexdigest()==rev[2]
+                assert json.loads(rendered)==model
+            return model
 
         manager, worker, ordinary = [account(admitted) for admitted in (True,True,False)]
         filename='Receiving.workspacewiki'
@@ -125,5 +130,11 @@ def verify(database, projects):
         with actor(manager):
             deny('Revocation denies exact retry',['42501'],lambda:save(filename,projects[next(reversed(projects))],manager_revision))
             deny('Revocation denies native open',['42501'],lambda:open_file(filename,manager_revision))
+        if generated:
+            revisions, generated_count=sql("""SELECT count(*),count(*) FILTER(WHERE r.codec='workspace-wiki/2-json-1'
+                AND r.opaque_digest IS NULL AND NOT EXISTS(SELECT FROM webos_files.content c WHERE c.digest=r.digest))
+                FROM webos_files.revision r WHERE (r.subject,r.id)=(%s,%s)""",(manager[0],manager_revision[0])).fetchone()
+            assert revisions==generated_count==len(projects)
+            checks.append('Signed-in editions reconstruct without serialized project blobs')
         db.rollback()
     return {'checks':checks,'reconstructed':result}
