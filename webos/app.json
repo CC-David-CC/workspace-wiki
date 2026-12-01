@@ -4,5 +4,7 @@
   "entry": "index.mjs",
   "extension": ".workspacewiki",
   "schema": "workspace-wiki/2",
-  "scopedStorage": true
+  "scopedStorage": true,
+  "teamProjects": true,
+  "teamProjectHint": "A shared handbook includes its pages, comments, files and page history. Use Procedures to publish a saved page or acknowledge a revision."
 }

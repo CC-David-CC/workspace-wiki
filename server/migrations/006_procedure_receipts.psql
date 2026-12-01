@@ -1,0 +1,83 @@
+BEGIN;
+-- One publication identifies one saved page, including its exact handbook
+-- edition. The publishing manager is the owner recorded by that snapshot.
+CREATE TABLE webos_wiki.publication (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    business uuid NOT NULL REFERENCES webos_teams.business,
+    snapshot bigint NOT NULL, page webos_wiki.local_id NOT NULL,
+    published_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    UNIQUE (business,snapshot,page), FOREIGN KEY (snapshot,page) REFERENCES webos_wiki.page
+);
+CREATE TABLE webos_wiki.acknowledgement (
+    publication uuid REFERENCES webos_wiki.publication,
+    worker text REFERENCES webos_identity.subject,
+    acknowledged_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (publication,worker)
+);
+ALTER TABLE webos_wiki.publication ENABLE ROW LEVEL SECURITY;
+ALTER TABLE webos_wiki.acknowledgement ENABLE ROW LEVEL SECURITY;
+
+-- Restrict selection to ordinary pages visible in the current tree. Archiving
+-- a parent also removes its descendants from the set available to publish.
+CREATE FUNCTION webos_wiki.procedure_pages(edition bigint) RETURNS TABLE(id text,title text)
+LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
+    WITH RECURSIVE visible AS (
+        SELECT p.id,p.title,p.kind FROM webos_wiki.page p WHERE p.snapshot=edition AND p.parent IS NULL AND p.settings->>'trashed' IS NULL
+        UNION ALL
+        SELECT p.id,p.title,p.kind FROM webos_wiki.page p JOIN visible v ON v.id=p.parent
+            WHERE p.snapshot=edition AND p.settings->>'trashed' IS NULL
+    ) SELECT v.id::text,v.title FROM visible v WHERE v.kind='page'
+$$;
+
+CREATE FUNCTION webos_wiki.publish_procedure(team uuid,names text[],expected text,page_id text) RETURNS uuid
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE who text; f record; edition bigint; result uuid; shared webos_teams.document_location;
+BEGIN
+    PERFORM pg_advisory_xact_lock(4831,0);
+    who:=webos_teams.document_actor('workspace-wiki','replace');
+    PERFORM webos_teams.manager(team);
+    SELECT * INTO STRICT f FROM webos_files.file_info(names);
+    IF expected IS DISTINCT FROM f.id::text||'.'||f.ordinal THEN
+        RAISE EXCEPTION 'Handbook revision changed' USING ERRCODE='WF409';
+    END IF;
+    SELECT * INTO shared FROM webos_teams.document_location d WHERE (d.business,d.owner_subject,d.item,d.kind)=(team,who,f.id,'workspace-wiki');
+    IF NOT FOUND OR shared.document_key IS DISTINCT FROM webos_teams.native_key('workspace-wiki',who,f.id,f.ordinal) THEN
+        RAISE EXCEPTION 'Share the saved handbook with this team first' USING ERRCODE='42501';
+    END IF;
+    SELECT s.snapshot INTO STRICT edition FROM webos_wiki.snapshot s WHERE (s.subject,s.item,s.ordinal)=(who,f.id,f.ordinal);
+    IF NOT EXISTS(SELECT FROM webos_wiki.procedure_pages(edition) p WHERE p.id=page_id) THEN
+        RAISE EXCEPTION 'An active handbook page is required' USING ERRCODE='22023';
+    END IF;
+    INSERT INTO webos_wiki.publication(business,snapshot,page) VALUES(team,edition,page_id) ON CONFLICT DO NOTHING;
+    SELECT p.id INTO STRICT result FROM webos_wiki.publication p WHERE (p.business,p.snapshot,p.page)=(team,edition,page_id);
+    RETURN result;
+END;
+$$;
+
+CREATE FUNCTION webos_wiki.acknowledge_procedure(team uuid,target uuid,names text[],expected text,issue uuid)
+RETURNS timestamptz LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE who text; src webos_teams.document_location; local_file record; result timestamptz;
+BEGIN
+    PERFORM pg_advisory_xact_lock(4831,0);
+    who:=webos_teams.document_actor('workspace-wiki','replace');
+    src:=webos_teams.assigned_document('workspace-wiki',team,target,'read');
+    SELECT * INTO STRICT local_file FROM webos_files.file_info(names);
+    IF NOT EXISTS(SELECT FROM webos_teams.working_copy w WHERE (w.worker,w.item,w.business,w.project)=(who,local_file.id,team,target)) THEN
+        RAISE EXCEPTION 'Open your assigned working copy' USING ERRCODE='42501';
+    END IF;
+    IF expected IS DISTINCT FROM local_file.id::text||'.'||local_file.ordinal OR local_file.digest IS DISTINCT FROM src.digest OR
+       NOT EXISTS(SELECT FROM webos_teams.working_copy w WHERE (w.worker,w.item,w.base_ordinal)=(who,local_file.id,src.ordinal)) OR
+       NOT EXISTS(SELECT FROM webos_wiki.publication p JOIN webos_wiki.snapshot s USING(snapshot)
+                  WHERE (p.id,p.business,s.subject,s.item,s.ordinal)=(issue,team,src.owner_subject,src.item,src.ordinal)) THEN
+        RAISE EXCEPTION 'The assigned copy must match the published revision' USING ERRCODE='WF409';
+    END IF;
+    INSERT INTO webos_wiki.acknowledgement(publication,worker) VALUES(issue,who) ON CONFLICT DO NOTHING;
+    SELECT a.acknowledged_at INTO STRICT result FROM webos_wiki.acknowledgement a WHERE (a.publication,a.worker)=(issue,who);
+    RETURN result;
+END;
+$$;
+REVOKE ALL ON FUNCTION webos_wiki.procedure_pages(bigint),webos_wiki.publish_procedure(uuid,text[],text,text),
+    webos_wiki.acknowledge_procedure(uuid,uuid,text[],text,uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION webos_wiki.publish_procedure(uuid,text[],text,text),
+    webos_wiki.acknowledge_procedure(uuid,uuid,text[],text,uuid) TO :"files_role";
+COMMIT;
