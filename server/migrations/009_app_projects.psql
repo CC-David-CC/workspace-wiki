@@ -1,0 +1,156 @@
+BEGIN;
+
+CREATE FUNCTION webos_wiki.list_projects(after_id uuid)
+RETURNS TABLE(id uuid,title text,revision text,digest text,size bigint)
+LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog AS $$
+    SELECT * FROM webos_files.list_app_projects('workspace-wiki/2-json-1',after_id);
+$$;
+
+CREATE FUNCTION webos_wiki.open_project(project_id uuid,expected text)
+RETURNS TABLE(id uuid,title text,revision text,digest text,size bigint,body bytea)
+LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog AS $$
+    SELECT * FROM webos_files.open_app_project('workspace-wiki/2-json-1',project_id,expected);
+$$;
+
+CREATE FUNCTION webos_wiki.save_project(project_id uuid,project_title text,expected text,body bytea)
+RETURNS TABLE(id uuid,title text,revision text,digest text,size bigint)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE saved record;
+BEGIN
+    SELECT * INTO STRICT saved FROM webos_files.save_app_project('workspace-wiki/2-json-1',project_id,project_title,expected,body);
+    IF saved.size>134217728 THEN
+        RAISE EXCEPTION 'The accepted project exceeds 128 MiB' USING ERRCODE='22023';
+    END IF;
+    RETURN QUERY SELECT saved.id,saved.title,saved.revision,saved.digest,saved.size;
+END;
+$$;
+
+-- Manager editions and worker copies use the same immutable revision and
+-- receipt keys whether opened from the Wiki catalog or from My files.
+CREATE FUNCTION webos_wiki.publish_saved_procedure(team uuid,names text[],item_id uuid,expected text,page_id text) RETURNS uuid
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE who text; f record; edition bigint; result uuid; shared webos_teams.document_location;
+BEGIN
+    IF num_nonnulls(names,item_id)<>1 THEN
+        RAISE EXCEPTION 'Choose one saved Wiki project' USING ERRCODE='22023';
+    END IF;
+    PERFORM pg_advisory_xact_lock(4831,0);
+    who:=webos_teams.document_actor('workspace-wiki','replace');
+    PERFORM webos_teams.manager(team);
+    SELECT * INTO STRICT f FROM webos_teams.current_document('workspace-wiki',names,item_id);
+    IF expected IS DISTINCT FROM f.id::text||'.'||f.ordinal THEN
+        RAISE EXCEPTION 'Handbook revision changed' USING ERRCODE='WF409';
+    END IF;
+    SELECT * INTO shared FROM webos_teams.document_location d WHERE (d.business,d.owner_subject,d.item,d.kind)=(team,who,f.id,'workspace-wiki');
+    IF NOT FOUND OR shared.document_key IS DISTINCT FROM webos_teams.native_key('workspace-wiki',who,f.id,f.ordinal) THEN
+        RAISE EXCEPTION 'Share the saved handbook with this team first' USING ERRCODE='42501';
+    END IF;
+    SELECT s.snapshot INTO STRICT edition FROM webos_wiki.snapshot s WHERE (s.subject,s.item,s.ordinal)=(who,f.id,f.ordinal);
+    IF NOT EXISTS(SELECT FROM webos_wiki.procedure_pages(edition) p WHERE p.id=page_id) THEN
+        RAISE EXCEPTION 'An active handbook page is required' USING ERRCODE='22023';
+    END IF;
+    INSERT INTO webos_wiki.publication(business,snapshot,page) VALUES(team,edition,page_id) ON CONFLICT DO NOTHING;
+    SELECT p.id INTO STRICT result FROM webos_wiki.publication p WHERE (p.business,p.snapshot,p.page)=(team,edition,page_id);
+    RETURN result;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION webos_wiki.publish_procedure(team uuid,names text[],expected text,page_id text) RETURNS uuid
+LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog AS $$
+    SELECT webos_wiki.publish_saved_procedure(team,names,NULL,expected,page_id);
+$$;
+
+CREATE FUNCTION webos_wiki.acknowledge_saved_procedure(team uuid,target uuid,names text[],item_id uuid,expected text,issue uuid)
+RETURNS timestamptz LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE who text; src webos_teams.document_location; local_file record; result timestamptz;
+BEGIN
+    IF num_nonnulls(names,item_id)<>1 THEN
+        RAISE EXCEPTION 'Choose one saved Wiki project' USING ERRCODE='22023';
+    END IF;
+    PERFORM pg_advisory_xact_lock(4831,0);
+    who:=webos_teams.document_actor('workspace-wiki','replace');
+    src:=webos_teams.assigned_document('workspace-wiki',team,target,'read');
+    SELECT * INTO STRICT local_file FROM webos_teams.current_document('workspace-wiki',names,item_id);
+    IF NOT EXISTS(SELECT FROM webos_teams.working_copy w WHERE (w.worker,w.item,w.business,w.project)=(who,local_file.id,team,target)) THEN
+        RAISE EXCEPTION 'Open your assigned working copy' USING ERRCODE='42501';
+    END IF;
+    IF expected IS DISTINCT FROM local_file.id::text||'.'||local_file.ordinal OR local_file.digest IS DISTINCT FROM src.digest OR
+       NOT EXISTS(SELECT FROM webos_teams.working_copy w WHERE (w.worker,w.item,w.base_ordinal)=(who,local_file.id,src.ordinal)) OR
+       NOT EXISTS(SELECT FROM webos_wiki.publication p JOIN webos_wiki.snapshot s USING(snapshot)
+                  WHERE (p.id,p.business,s.subject,s.item,s.ordinal)=(issue,team,src.owner_subject,src.item,src.ordinal)) THEN
+        RAISE EXCEPTION 'The assigned copy must match the published revision' USING ERRCODE='WF409';
+    END IF;
+    INSERT INTO webos_wiki.acknowledgement(publication,worker) VALUES(issue,who) ON CONFLICT DO NOTHING;
+    SELECT a.acknowledged_at INTO STRICT result FROM webos_wiki.acknowledgement a WHERE (a.publication,a.worker)=(issue,who);
+    RETURN result;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION webos_wiki.acknowledge_procedure(team uuid,target uuid,names text[],expected text,issue uuid) RETURNS timestamptz
+LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog AS $$
+    SELECT webos_wiki.acknowledge_saved_procedure(team,target,names,NULL,expected,issue);
+$$;
+
+CREATE FUNCTION webos_wiki.saved_procedure_status(team uuid,names text[],item_id uuid,expected text) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE who text; local_file record; edition bigint; src webos_teams.document_location;
+    copy webos_teams.working_copy; choices jsonb; issues jsonb; manager_mode boolean;
+BEGIN
+    IF num_nonnulls(names,item_id)<>1 THEN
+        RAISE EXCEPTION 'Choose one saved Wiki project' USING ERRCODE='22023';
+    END IF;
+    PERFORM pg_advisory_xact_lock(4831,0);
+    who:=webos_teams.document_actor('workspace-wiki','read');
+    SELECT * INTO STRICT local_file FROM webos_teams.current_document('workspace-wiki',names,item_id);
+    IF expected IS DISTINCT FROM local_file.id::text||'.'||local_file.ordinal THEN
+        RAISE EXCEPTION 'Handbook revision changed' USING ERRCODE='WF409';
+    END IF;
+    SELECT * INTO copy FROM webos_teams.working_copy w WHERE (w.worker,w.item,w.business)=(who,local_file.id,team);
+    manager_mode:=NOT FOUND;
+    IF manager_mode THEN
+        PERFORM webos_teams.manager(team);
+        SELECT * INTO src FROM webos_teams.document_location d WHERE (d.business,d.owner_subject,d.item,d.kind)=(team,who,local_file.id,'workspace-wiki');
+        IF NOT FOUND OR src.document_key IS DISTINCT FROM webos_teams.native_key('workspace-wiki',who,src.item,src.ordinal) THEN
+            RETURN jsonb_build_object('role','manager','shared',false,'pages','[]'::jsonb,'publications','[]'::jsonb);
+        END IF;
+    ELSE
+        src:=webos_teams.assigned_document('workspace-wiki',team,copy.project,'read');
+        IF src.ordinal<>copy.base_ordinal OR src.digest<>local_file.digest THEN
+            RETURN jsonb_build_object('role','worker','outdated',true,'pages','[]'::jsonb,'publications','[]'::jsonb);
+        END IF;
+    END IF;
+    SELECT s.snapshot INTO STRICT edition FROM webos_wiki.snapshot s
+        WHERE (s.subject,s.item,s.ordinal)=(src.owner_subject,src.item,src.ordinal);
+    IF manager_mode THEN
+        SELECT jsonb_agg(jsonb_build_object('page',p.id,'title',p.title) ORDER BY p.title,p.id) INTO choices
+            FROM webos_wiki.procedure_pages(edition) p;
+    END IF;
+    SELECT jsonb_agg(jsonb_build_object('id',p.id,'page',pg.id,'title',pg.title,'revision',s.item::text||'.'||s.ordinal,
+        'digest',r.digest,'publishedAt',p.published_at,'current',p.snapshot=edition,'receipts',coalesce((
+            SELECT jsonb_agg(jsonb_build_object('worker',a.worker,'at',a.acknowledged_at) ORDER BY a.worker)
+                FROM webos_wiki.acknowledgement a WHERE a.publication=p.id AND (manager_mode OR a.worker=who)
+        ),'[]'::jsonb)) ORDER BY s.ordinal DESC,pg.title,p.id) INTO issues
+        FROM webos_wiki.publication p JOIN webos_wiki.snapshot s USING(snapshot)
+        JOIN webos_wiki.page pg ON (pg.snapshot,pg.id)=(p.snapshot,p.page)
+        JOIN webos_files.revision r ON (r.subject,r.id,r.ordinal)=(s.subject,s.item,s.ordinal)
+        WHERE p.business=team AND (s.subject,s.item,s.project)=(src.owner_subject,src.item,src.document_key)
+            AND (manager_mode OR p.snapshot=edition);
+    RETURN jsonb_build_object('role',CASE WHEN manager_mode THEN 'manager' ELSE 'worker' END,
+        'shared',true,'project',src.project,'pages',coalesce(choices,'[]'::jsonb),'publications',coalesce(issues,'[]'::jsonb));
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION webos_wiki.procedure_status(team uuid,names text[],expected text) RETURNS jsonb
+LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog AS $$
+    SELECT webos_wiki.saved_procedure_status(team,names,NULL,expected);
+$$;
+
+REVOKE ALL ON FUNCTION webos_wiki.list_projects(uuid),webos_wiki.open_project(uuid,text),
+    webos_wiki.save_project(uuid,text,text,bytea),webos_wiki.publish_saved_procedure(uuid,text[],uuid,text,text),
+    webos_wiki.acknowledge_saved_procedure(uuid,uuid,text[],uuid,text,uuid),
+    webos_wiki.saved_procedure_status(uuid,text[],uuid,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION webos_wiki.list_projects(uuid),webos_wiki.open_project(uuid,text),
+    webos_wiki.save_project(uuid,text,text,bytea),webos_wiki.publish_saved_procedure(uuid,text[],uuid,text,text),
+    webos_wiki.acknowledge_saved_procedure(uuid,uuid,text[],uuid,text,uuid),
+    webos_wiki.saved_procedure_status(uuid,text[],uuid,text) TO :"files_role";
+COMMIT;

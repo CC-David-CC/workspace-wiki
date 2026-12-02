@@ -52,12 +52,15 @@ export function installProcedures(studio,context,signal) {
     }
     function saved() {
       const current=studio.inspect();
-      if(!current.path || current.dirty || !current.acceptedRevision) throw Error('Open and save the handbook in My files first.');
+      if((!current.project && !current.path) || current.dirty || !current.acceptedRevision) throw Error('Open a saved handbook before reviewing procedures.');
+      if(current.project) return {item:current.project,revision:current.acceptedRevision};
       return {path:current.path,revision:current.acceptedRevision};
     }
     function params() {
       const current=saved();
-      if(current.path!==binding.path || current.revision!==binding.revision) throw Error('Reopen Procedures to review the current handbook.');
+      if(current.item!==binding.item || current.path!==binding.path || current.revision!==binding.revision) {
+        throw Error('Reopen Procedures to review the current handbook.');
+      }
       return {business:business.value,...binding};
     }
     let busy=false;
@@ -116,7 +119,8 @@ export function installProcedures(studio,context,signal) {
     void run(async()=>{
       binding=saved();
       const {businesses}=await request('team-list');
-      const {copy}=await request('team-copy',{path:binding.path});
+      const {copy}=binding.item ? await request('team-app-copy',{item:binding.item})
+        : await request('team-copy',{path:binding.path});
       const choices=businesses.filter(b=>copy?b.id===copy.business:b.role==='manager');
       for(const b of choices) business.append(option(b.id,b.name));
       if(choices.length) await show();
