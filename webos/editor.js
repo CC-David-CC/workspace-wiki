@@ -95,6 +95,8 @@ async function load(bytes) {
 window.webosProject = {
   workspace_ready:()=>true,
   async startSession(value) {applyTheme();identity=value;await load(null);},
+  async new_project() {await load(null);},
+  async import_project(bytes) {await load(bytes);revision++;},
   project_identity:()=>id, project_dirty:()=>revision !== clean || hasPendingEdits(),
   async open_project(name,bytes) {await load(bytes);return true;},
   async project_snapshot() {
