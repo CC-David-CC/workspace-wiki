@@ -1,4 +1,5 @@
 """Exercise Wiki working copies and authenticated contributions with the production Files role."""
+from base64 import b64encode
 from contextlib import contextmanager
 from copy import deepcopy
 from hashlib import sha256
@@ -10,13 +11,26 @@ from uuid import uuid4
 import psycopg
 
 
-def verify(database,clean,generated=False,catalog=False):
-    if not database.startswith('webos_qa_wiki_'):
+def verify(database,clean,generated=False,catalog=False,*,retirement=False,migrations=(),rich=None):
+    if retirement:
+        expected_database,expected_count = (
+            ('webos_qa_retired_surveys_package01',222) if migrations else ('webos_qa_retired_wiki_package01',224)
+        )
+        if database != expected_database or rich is None:
+            raise ValueError('Use the isolated retirement restore and rich Wiki fixture')
+    elif not database.startswith('webos_qa_wiki_'):
         raise ValueError('Disposable Wiki database required')
     results=[]
     items={}
     with psycopg.connect(dbname=database) as db:
         sql=db.execute
+        if retirement:
+            assert sql('SELECT count(*) FROM webos_release.migration').fetchone() == (expected_count,)
+            sql("SET LOCAL statement_timeout='45s'")
+            sql('SET LOCAL ROLE webos_live_migrator')
+            for migration in migrations:
+                sql(migration)
+            sql('RESET ROLE')
         epochs=sql('SELECT t.epoch::text,a.epoch::text FROM webos_files.tree_authority t CROSS JOIN webos_files.admission_authority a').fetchone()
 
         def account():
@@ -32,13 +46,13 @@ def verify(database,clean,generated=False,catalog=False):
             return (who,sid,x,y,*epochs)
 
         @contextmanager
-        def session(creds):
+        def session(creds,ready=True):
             with db.transaction():
                 sql('SET LOCAL ROLE webos_live_files')
                 assert sql('SELECT rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user').fetchone()==(False,False)
                 for k,v in zip(('subject','session','key_x','key_y','tree_epoch','admission_epoch'),creds,strict=True):
                     sql('SELECT set_config(%s,%s,true)',('webos_files.'+k,v))
-                if sql('SELECT webos_files.open_home()').fetchone()==('pending',):
+                if ready and sql('SELECT webos_files.open_home()').fetchone()==('pending',):
                     sql("SELECT webos_files.finish_tree_home(ARRAY['Documents'])")
                 yield
                 sql('RESET ROLE')
@@ -286,5 +300,135 @@ def verify(database,clean,generated=False,catalog=False):
                 WHERE (subject,id,ordinal)=(%s,%s,2)""",manager[0],previous[0])=='workspace-wiki/2-json-1'
             results.extend(['An archived publication is copied byte for byte with no new blob and acknowledged idempotently',
                             'The next team edit generates a new edition and preserves earlier bytes and receipts'])
+        if retirement:
+            def expire(credentials):
+                subject=credentials[0]
+                charge=str(uuid4())
+                one('SELECT webos_credit.finish_signup(%s)',subject)
+                one("SELECT webos_ledger.reserve_charge(%s,%s,9801,'Synthetic prior charge')",charge,subject)
+                one("SELECT webos_ledger.finish_charge(%s,%s,'posted')",charge,subject)
+                due=one('UPDATE webos_credit.account_lifetime SET paid_through='
+                        'floor(extract(epoch FROM clock_timestamp()))-60 WHERE subject=%s RETURNING paid_through',subject)
+                with db.transaction():
+                    sql('SET LOCAL ROLE webos_live_renewal')
+                    assert sql('SELECT rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user').fetchone()==(False,False)
+                    assert one('SELECT webos_credit.process_due(%s,%s)',subject,due)=='retiring'
+                    assert one('SELECT webos_credit.process_due(%s,%s)',subject,due)=='skipped'
+                    sql('RESET ROLE')
+
+            def purge(credentials):
+                with db.transaction():
+                    sql('SET LOCAL ROLE webos_live_renewal')
+                    result=one('SELECT webos_credit.purge_retired_files(%s)',credentials[0])
+                    sql('RESET ROLE')
+                    return result
+
+            def with_private_asset(doc):
+                private=deepcopy(doc)
+                body=('Synthetic private attachment '+uuid4().hex).encode()
+                digest=sha256(body).hexdigest()
+                private['files'].append({'path':'assets/'+digest,'data':b64encode(body).decode()})
+                private['files'].sort(key=lambda entry:entry['path'])
+                return private,digest
+
+            def published_bytes(publication,revision,acknowledged):
+                assert sql("""
+                    SELECT r.digest,encode(sha256(webos_files.revision_bytes(r.subject,r.id,r.ordinal)),'hex'),
+                           a.acknowledged_at
+                    FROM webos_wiki.publication p JOIN webos_wiki.snapshot s USING(snapshot)
+                    JOIN webos_files.revision r ON (r.subject,r.id,r.ordinal)=(s.subject,s.item,s.ordinal)
+                    JOIN webos_wiki.acknowledgement a ON a.publication=p.id
+                    WHERE (p.id,r.subject,r.id,r.ordinal,a.worker)=(%s,%s,%s,%s,%s)
+                    """,(publication,manager[0],*revision[:2],worker[0])).fetchall()==[
+                    (revision[2],revision[2],acknowledged)
+                ]
+
+            idle=account()
+            private_doc,private_asset=with_private_asset(rich)
+            draft_doc,draft_asset=with_private_asset(clean)
+            with session(manager):
+                name='Retiring operations handbook.workspacewiki'
+                open_draft=save(name,draft_doc)
+                archived_book=save(name,clean,open_draft)
+                archive_target=share(name,'read',archived_book)
+                one('SELECT webos_teams.set_worker(%s,%s,true)',team,idle[0])
+                assert share(name,'read',archived_book,idle[0])==archive_target
+                publication=publish(archived_book)
+                personal=save('Private notes.workspacewiki',private_doc)
+                name='Closed handbook with signed receipt.workspacewiki'
+                closed_draft=save(name,clean)
+                closed=save(name,revised,closed_draft)
+                closed_target=share(name,'read',closed)
+                closed_issue=publish(closed)
+
+            archived_copy='Working copy for retirement.workspacewiki'
+            closed_copy='Previously issued procedure.workspacewiki'
+            with session(worker):
+                target=archive_target
+                take(target,archived_copy,uuid4())
+                signed_copy=info(archived_copy)
+                acknowledgement=acknowledge(archived_copy,signed_copy,publication)
+                target=closed_target
+                take(target,closed_copy,uuid4())
+                old_copy=info(closed_copy)
+                closed_ack=acknowledge(closed_copy,old_copy,closed_issue)
+            with session(idle):
+                idle_copy=take(archive_target,'Unsubmitted working copy.workspacewiki',uuid4())
+
+            with session(manager):
+                deny('Files can neither invoke Wiki cleanup nor read its retirement view','42501',
+                     lambda:one('SELECT webos_wiki.purge_private_project(%s,%s)',manager[0],personal[0]))
+                deny('The Wiki edition receipt view stays private','42501',
+                     lambda:sql('TABLE webos_wiki.receipt_editions'))
+            deny('Renewal cannot delete the active manager’s Wiki or receipts','42501',lambda:purge(manager))
+            expiry_table='app_project' if catalog else 'location'
+            # Simulate a closed project with its original owner-facing listing removed.
+            sql(f'DELETE FROM webos_files.{expiry_table} WHERE (subject,id)=(%s,%s)',(manager[0],closed[0]))
+            if catalog:
+                sql('DELETE FROM webos_teams.project WHERE (business,project)=(%s,%s)',(team,closed_target))
+            assert not one('SELECT EXISTS(SELECT FROM webos_teams.project WHERE project=%s)',closed_target)
+            assert not one('SELECT EXISTS(SELECT FROM webos_exchange.file_revision WHERE (owner_subject,item)=(%s,%s))',
+                           manager[0],closed[0])
+            expire(idle)
+            assert purge(idle)==dict(removed=1,directories=1,content=0,preserved=0,deferred=0)
+            assert not one('SELECT EXISTS(SELECT FROM webos_teams.working_copy WHERE (worker,item)=(%s,%s))',idle[0],idle_copy)
+            assert one('SELECT EXISTS(SELECT FROM webos_teams.project WHERE project=%s)',archive_target)
+            results.append('Retiring an unsubmitted worker copy leaves the active manager project intact')
+
+            expire(manager)
+            swept=purge(manager)
+            assert swept['removed']==1 and swept['deferred']==0 and swept['content']==2,swept
+            assert not one('SELECT EXISTS(SELECT FROM webos_files.content WHERE digest IN (%s,%s))',private_asset,draft_asset)
+            assert not one('SELECT EXISTS(SELECT FROM webos_wiki.snapshot WHERE (subject,item)=(%s,%s))',
+                           manager[0],personal[0])
+            assert sql('SELECT ordinal FROM webos_files.revision WHERE (subject,id)=(%s,%s)',
+                       (manager[0],archived_book[0])).fetchall()==[(2,)]
+            assert sql('SELECT ordinal FROM webos_files.revision WHERE (subject,id)=(%s,%s)',
+                       (manager[0],closed[0])).fetchall()==[(2,)]
+            results.append('Private Wiki data and both unused attachments are gone and unissued drafts are pruned')
+            retry=purge(manager)
+            assert retry==dict(removed=0,directories=0,content=0,preserved=swept['preserved'],deferred=0),retry
+            results.append('A repeated cleanup keeps all protected revisions and removes nothing twice')
+            published_bytes(publication,archived_book,acknowledgement)
+            published_bytes(closed_issue,closed,closed_ack)
+            results.append('Both publication receipts still resolve their original checksums, including a publication with no team binding')
+            with session(manager,ready=False):
+                deny('The retired owner session cannot return to My files','42501',
+                     lambda:one('SELECT webos_files.open_home()'))
+            with session(worker):
+                assert read(archived_copy,signed_copy)==clean and read(closed_copy,old_copy)==revised
+                visible=status(archived_copy,signed_copy)['publications']
+                assert len(visible)==1 and visible[0]['id']==str(publication) and visible[0]['digest']==archived_book[2]
+                assert [receipt['worker'] for receipt in visible[0]['receipts']]==[worker[0]]
+                reopened='Reopened archive after expiry.workspacewiki'
+                take(archive_target,reopened,uuid4())
+                assert info(reopened)[2]==archived_book[2]
+                deny('Former project listing cannot reopen a retired Wiki it once shared','42501',
+                     lambda:take(closed_target,'Closed project guess.workspacewiki',uuid4()))
+            results.append('Active worker reopens the current archived handbook and exact acknowledgement through normal commands')
+            with session(other):
+                deny('Unrelated owner cannot use the archived Wiki project ID','42501',
+                     lambda:take(archive_target,'Unrelated archive guess.workspacewiki',uuid4()))
+            sql('SET CONSTRAINTS ALL IMMEDIATE')
         db.rollback()
     return results

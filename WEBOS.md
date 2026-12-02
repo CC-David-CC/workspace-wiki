@@ -16,4 +16,6 @@ The signed-in server keeps the page tree, blocks, tables, comments, checkpoints 
 
 An assigned copy of an earlier published handbook retains its exact checksum. The worker can acknowledge that published revision. Saving an edit creates a new generated revision. When a manager publishes it, earlier receipts still point to the previous wording. If another editor advances the accepted revision, use **Save as** to preserve your draft in a separate file before reopening the newer edition.
 
+Wiki migration 010 follows Storage migration 045. Account retirement removes private notes, unreferenced handbook editions and unused attachment bytes. An edition held by a publication remains at its accepted revision even if the original Files entry or team project was removed. The current team grant still controls access to an archived handbook. A worker's existing personal copy is independent of the retired owner's account.
+
 The independent build writes its source and asset receipt in the output folder.
