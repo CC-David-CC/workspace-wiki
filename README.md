@@ -1,6 +1,6 @@
 # Workspace Wiki for WebOS
 
-Create a page tree, link notes, organize information in tables, add images, and import Markdown. Open **Office → Workspace Wiki**.
+Create a page tree, link notes, organize information in tables, add images, and import Markdown. Open **Management → Records & Reporting → Workspace Wiki**.
 
 Sign in to save a handbook in Workspace Wiki and reopen it from **Open**. PostgreSQL keeps the pages, checkpoints, comments and attachment references. **Download** generates an editable `.workspacewiki` backup. Restore a backup with **Import**, or open a named `.workspacewiki` project in **My files**. Anon projects are temporary within the guest session. [Storage and procedure receipts](WEBOS.md#storage-and-procedure-receipts)
 
